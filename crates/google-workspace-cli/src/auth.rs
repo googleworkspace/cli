@@ -358,32 +358,14 @@ async fn load_credentials_inner(
                 return parse_credential_file(enc_path, &json_str).await;
             }
             Err(e) => {
-                // Decryption failed — the encryption key likely changed (e.g. after
-                // an upgrade that migrated keys between keyring and file storage).
-                // Remove the stale file so the next `gws auth login` starts fresh,
-                // and fall through to other credential sources (plaintext, ADC).
+                // Decryption failed. Keep the file and token caches in place so a
+                // transient keyring failure or another client using a different
+                // keyring backend does not destroy the saved login.
                 eprintln!(
-                    "Warning: removing undecryptable credentials file ({}): {e:#}",
-                    enc_path.display()
+                    "Warning: failed to decrypt credentials file ({}): {e:#}. \
+                     Leaving it in place; run `gws auth login` to re-authenticate.",
+                    enc_path.display(),
                 );
-                if let Err(err) = tokio::fs::remove_file(enc_path).await {
-                    eprintln!(
-                        "Warning: failed to remove stale credentials file '{}': {err}",
-                        enc_path.display()
-                    );
-                }
-                // Also remove stale token caches that used the old key.
-                for cache_file in ["token_cache.json", "sa_token_cache.json"] {
-                    let path = enc_path.with_file_name(cache_file);
-                    if let Err(err) = tokio::fs::remove_file(&path).await {
-                        if err.kind() != std::io::ErrorKind::NotFound {
-                            eprintln!(
-                                "Warning: failed to remove stale token cache '{}': {err}",
-                                path.display()
-                            );
-                        }
-                    }
-                }
                 // Fall through to remaining credential sources below.
             }
         }
@@ -825,18 +807,22 @@ mod tests {
 
     #[tokio::test]
     #[serial_test::serial]
-    async fn test_load_credentials_corrupt_encrypted_file_is_removed() {
-        // When credentials.enc cannot be decrypted, the file should be removed
-        // automatically and the function should fall through to other sources.
+    async fn test_load_credentials_corrupt_encrypted_file_is_preserved() {
+        // When credentials.enc cannot be decrypted, the file should be kept and
+        // the function should fall through to other sources.
         let tmp = tempfile::tempdir().unwrap();
         let _home_guard = EnvVarGuard::set("HOME", tmp.path());
         let _adc_guard = EnvVarGuard::remove("GOOGLE_APPLICATION_CREDENTIALS");
 
         let dir = tempfile::tempdir().unwrap();
         let enc_path = dir.path().join("credentials.enc");
+        let cache_path = dir.path().join("token_cache.json");
 
         // Write garbage data that cannot be decrypted.
         tokio::fs::write(&enc_path, b"not-valid-encrypted-data-at-all-1234567890")
+            .await
+            .unwrap();
+        tokio::fs::write(&cache_path, b"cached-token")
             .await
             .unwrap();
         assert!(enc_path.exists());
@@ -852,8 +838,12 @@ mod tests {
             "Should fall through to final error, got: {msg}"
         );
         assert!(
-            !enc_path.exists(),
-            "Stale credentials.enc must be removed after decryption failure"
+            enc_path.exists(),
+            "credentials.enc must be preserved after decryption failure"
+        );
+        assert!(
+            cache_path.exists(),
+            "token cache must be preserved after decryption failure"
         );
     }
 
@@ -893,7 +883,7 @@ mod tests {
             }
             _ => panic!("Expected AuthorizedUser from plaintext fallback"),
         }
-        assert!(!enc_path.exists(), "Stale credentials.enc must be removed");
+        assert!(enc_path.exists(), "credentials.enc must be preserved");
     }
 
     #[tokio::test]
