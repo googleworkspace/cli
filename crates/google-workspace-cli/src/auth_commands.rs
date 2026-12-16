@@ -345,6 +345,33 @@ fn token_cache_path() -> PathBuf {
     config_dir().join("token_cache.json")
 }
 
+/// Token cache files (user and service account) that live in `dir`.
+fn token_cache_paths_in(dir: &Path) -> [PathBuf; 2] {
+    [
+        dir.join("token_cache.json"),
+        dir.join("sa_token_cache.json"),
+    ]
+}
+
+/// Removes cached access tokens from `dir`.
+///
+/// Cached tokens belong to the credentials that minted them. After a new
+/// `gws auth login` (another account, or the same account with other scopes)
+/// the old tokens must not be served, otherwise API calls keep running as the
+/// previous account until the cached token expires. Missing files are fine;
+/// returns the paths that were actually removed.
+fn clear_token_caches(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let mut removed = Vec::new();
+    for path in token_cache_paths_in(dir) {
+        match std::fs::remove_file(&path) {
+            Ok(()) => removed.push(path),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(removed)
+}
+
 /// Which scope set to use for login.
 enum ScopeMode {
     /// Use the default scopes (MINIMAL_SCOPES).
@@ -643,6 +670,14 @@ async fn handle_login_inner(
     // Save encrypted credentials
     let enc_path = credential_store::save_encrypted(&creds_str)
         .map_err(|e| GwsError::Auth(format!("Failed to encrypt credentials: {e}")))?;
+
+    // The new credentials replace the old ones, so drop any access tokens cached
+    // for them (and the cached account timezone, which may belong to the old
+    // account). Failing to clear is not fatal: the login itself succeeded.
+    if let Err(e) = clear_token_caches(&config) {
+        eprintln!("Warning: could not clear the old token cache: {e}");
+    }
+    crate::timezone::invalidate_cache();
 
     let output = json!({
         "status": "success",
@@ -1891,6 +1926,44 @@ mod tests {
         unsafe {
             std::env::remove_var("GOOGLE_WORKSPACE_CLI_CREDENTIALS_FILE");
         }
+    }
+
+    #[test]
+    fn clear_token_caches_removes_user_and_service_account_caches() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in [
+            "token_cache.json",
+            "sa_token_cache.json",
+            "credentials.enc",
+            "client_secret.json",
+        ] {
+            std::fs::write(dir.path().join(name), "x").unwrap();
+        }
+
+        let removed = clear_token_caches(dir.path()).unwrap();
+
+        assert_eq!(removed.len(), 2);
+        assert!(!dir.path().join("token_cache.json").exists());
+        assert!(!dir.path().join("sa_token_cache.json").exists());
+        // Credentials and client config must survive: only cached tokens go.
+        assert!(dir.path().join("credentials.enc").exists());
+        assert!(dir.path().join("client_secret.json").exists());
+    }
+
+    #[test]
+    fn clear_token_caches_is_ok_when_nothing_is_cached() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(clear_token_caches(dir.path()).unwrap().is_empty());
+        // Idempotent: a second call is still fine.
+        assert!(clear_token_caches(dir.path()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn token_cache_paths_are_in_the_given_dir() {
+        let dir = Path::new("some/dir");
+        let paths = token_cache_paths_in(dir);
+        assert_eq!(paths[0], dir.join("token_cache.json"));
+        assert_eq!(paths[1], dir.join("sa_token_cache.json"));
     }
 
     #[test]

@@ -212,6 +212,22 @@ Useful when another tool (e.g. `gcloud`) already mints tokens for your environme
 export GOOGLE_WORKSPACE_CLI_TOKEN=$(gcloud auth print-access-token)
 ```
 
+### Multiple accounts
+
+`gws` keeps one set of credentials and one token cache per config directory. To use several Google accounts side by side, give each account its own directory with `GOOGLE_WORKSPACE_CLI_CONFIG_DIR`:
+
+```bash
+# one-time: sign in each account into its own config directory
+GOOGLE_WORKSPACE_CLI_CONFIG_DIR=~/.config/gws-work     gws auth login
+GOOGLE_WORKSPACE_CLI_CONFIG_DIR=~/.config/gws-personal gws auth login
+
+# then pick the account per command
+GOOGLE_WORKSPACE_CLI_CONFIG_DIR=~/.config/gws-work     gws gmail users getProfile --params '{"userId": "me"}'
+GOOGLE_WORKSPACE_CLI_CONFIG_DIR=~/.config/gws-personal gws gmail users getProfile --params '{"userId": "me"}'
+```
+
+Copy `client_secret.json` into each new directory first (or set `GOOGLE_WORKSPACE_CLI_CLIENT_ID` / `GOOGLE_WORKSPACE_CLI_CLIENT_SECRET`). Directories do not share state, so signing in or out of one account never affects another, and you can run commands for both accounts at the same time.
+
 ### Precedence
 
 | Priority | Source                 | Set via                                 |
