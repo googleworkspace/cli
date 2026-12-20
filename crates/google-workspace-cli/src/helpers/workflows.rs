@@ -365,6 +365,33 @@ async fn handle_standup_report(matches: &ArgMatches) -> Result<(), GwsError> {
     Ok(())
 }
 
+/// The first timed event that has not started yet. All-day events have a `date`
+/// instead of a `dateTime`, so they are not meetings here.
+fn next_meeting(events: &[Value], now: chrono::DateTime<chrono::FixedOffset>) -> Option<&Value> {
+    events.iter().find(|event| {
+        event
+            .pointer("/start/dateTime")
+            .and_then(|v| v.as_str())
+            .and_then(|start| chrono::DateTime::parse_from_rfc3339(start).ok())
+            .is_some_and(|start| start >= now)
+    })
+}
+
+fn attachment_links(event: &Value) -> Vec<Value> {
+    event
+        .get("attachments")
+        .and_then(|a| a.as_array())
+        .into_iter()
+        .flatten()
+        .map(|a| {
+            json!({
+                "title": a.get("title").and_then(|v| v.as_str()).unwrap_or(""),
+                "fileUrl": a.get("fileUrl").and_then(|v| v.as_str()).unwrap_or(""),
+            })
+        })
+        .collect()
+}
+
 async fn handle_meeting_prep(matches: &ArgMatches) -> Result<(), GwsError> {
     let cal_scope = "https://www.googleapis.com/auth/calendar.readonly";
     let token = auth::get_token(&[cal_scope])
@@ -379,7 +406,8 @@ async fn handle_meeting_prep(matches: &ArgMatches) -> Result<(), GwsError> {
 
     // Use account timezone for current time
     let tz = crate::timezone::resolve_account_timezone(&client, &token, None).await?;
-    let now_rfc = chrono::Utc::now().with_timezone(&tz).to_rfc3339();
+    let now = chrono::Utc::now().with_timezone(&tz);
+    let now_rfc = now.to_rfc3339();
 
     let events_url = format!(
         "https://www.googleapis.com/calendar/v3/calendars/{}/events",
@@ -393,7 +421,9 @@ async fn handle_meeting_prep(matches: &ArgMatches) -> Result<(), GwsError> {
             ("timeMin", now_rfc.as_str()),
             ("singleEvents", "true"),
             ("orderBy", "startTime"),
-            ("maxResults", "1"),
+            // `timeMin` bounds the end time, so meetings in progress and all-day
+            // events come first: fetch enough to get past them.
+            ("maxResults", "50"),
         ],
     )
     .await?;
@@ -403,13 +433,12 @@ async fn handle_meeting_prep(matches: &ArgMatches) -> Result<(), GwsError> {
         .cloned()
         .unwrap_or_default();
 
-    if items.is_empty() {
+    let Some(event) = next_meeting(&items, now.fixed_offset()) else {
         let output = json!({ "message": "No upcoming meetings found." });
         format_and_print(&output, matches);
         return Ok(());
-    }
+    };
 
-    let event = &items[0];
     let attendees = event
         .get("attendees")
         .and_then(|a| a.as_array())
@@ -436,6 +465,7 @@ async fn handle_meeting_prep(matches: &ArgMatches) -> Result<(), GwsError> {
         "htmlLink": event.get("htmlLink").and_then(|v| v.as_str()).unwrap_or(""),
         "attendees": attendee_list,
         "attendeeCount": attendee_list.len(),
+        "attachments": attachment_links(event),
     });
 
     format_and_print(&output, matches);
@@ -773,5 +803,27 @@ mod tests {
 
         let args_err = cmd.try_get_matches_from(vec!["+file-announce"]);
         assert!(args_err.is_err());
+    }
+
+    #[test]
+    fn next_meeting_skips_all_day_and_started_events() {
+        let now = chrono::DateTime::parse_from_rfc3339("2026-12-18T10:30:00-05:00").unwrap();
+        let events = vec![
+            json!({"summary": "all day", "start": {"date": "2026-12-18"}}),
+            json!({"summary": "running", "start": {"dateTime": "2026-12-18T10:00:00-05:00"}}),
+            json!({"summary": "next", "start": {"dateTime": "2026-12-18T16:00:00Z"}}),
+        ];
+        assert_eq!(next_meeting(&events, now).unwrap()["summary"], "next");
+        assert!(next_meeting(&events[..2], now).is_none());
+    }
+
+    #[test]
+    fn attachment_links_keeps_title_and_url() {
+        let event = json!({"attachments": [{"title": "Agenda", "fileUrl": "https://example.com/a", "iconLink": "x"}]});
+        assert_eq!(
+            attachment_links(&event),
+            vec![json!({"title": "Agenda", "fileUrl": "https://example.com/a"})]
+        );
+        assert!(attachment_links(&json!({})).is_empty());
     }
 }
