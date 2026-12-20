@@ -31,7 +31,7 @@ Manage an executive's schedule, inbox, and communications.
 - Before each meeting, run `gws workflow +meeting-prep` to see attendees, description, and linked docs.
 - Triage the inbox with `gws gmail +triage --max 10` — prioritize emails from direct reports and leadership.
 - Schedule meetings with `gws calendar +insert` — always check for conflicts first using `gws calendar +agenda`.
-- Draft replies with `gws gmail +send` — keep tone professional and concise.
+- Draft replies with `gws gmail +reply --draft` — keep tone professional and concise.
 
 ## Tips
 - Always confirm calendar changes with the executive before committing.
