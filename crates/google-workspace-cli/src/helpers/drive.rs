@@ -74,7 +74,10 @@ TIPS:
     ) -> Pin<Box<dyn Future<Output = Result<bool, GwsError>> + Send + 'a>> {
         Box::pin(async move {
             if let Some(matches) = matches.subcommand_matches("+upload") {
-                let file_path = matches.get_one::<String>("file").unwrap();
+                let raw_file_path = matches.get_one::<String>("file").unwrap();
+                let validated_path = crate::validate::validate_safe_file_path(raw_file_path, "file")?;
+                let file_path = validated_path.to_string_lossy().into_owned();
+                let file_path = file_path.as_str();
                 let parent_id = matches.get_one::<String>("parent");
                 let name_arg = matches.get_one::<String>("name");
 

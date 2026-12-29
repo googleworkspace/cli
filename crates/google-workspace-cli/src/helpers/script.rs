@@ -144,7 +144,11 @@ fn visit_dirs(dir: &Path, files: &mut Vec<serde_json::Value>) -> Result<(), GwsE
         for entry in fs::read_dir(dir).context("Failed to read dir")? {
             let entry = entry.context("Failed to read entry")?;
             let path = entry.path();
-            if path.is_dir() {
+            let meta = fs::symlink_metadata(&path).context("Failed to inspect entry metadata")?;
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.is_dir() {
                 visit_dirs(&path, files)?;
             } else if let Some(file_obj) = process_file(&path)? {
                 files.push(file_obj);
