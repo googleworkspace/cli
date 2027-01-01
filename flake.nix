@@ -6,8 +6,14 @@
     flake-utils.url = "github:numtide/flake-utils";
   };
 
-  outputs = { self, nixpkgs, flake-utils }:
-    flake-utils.lib.eachDefaultSystem (system:
+  outputs =
+    {
+      self,
+      nixpkgs,
+      flake-utils,
+    }:
+    flake-utils.lib.eachDefaultSystem (
+      system:
       let
         pkgs = nixpkgs.legacyPackages.${system};
 
@@ -38,10 +44,11 @@
           };
 
           nativeBuildInputs = [ pkgs.pkg-config ];
-          buildInputs = pkgs.lib.optionals pkgs.stdenv.isLinux linuxDeps
-            ++ pkgs.lib.optionals pkgs.stdenv.isDarwin darwinDeps;
+          buildInputs =
+            pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux linuxDeps
+            ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isDarwin darwinDeps;
 
-          # Tests are disabled by default in buildRustPackage if not specified, 
+          # Tests are disabled by default in buildRustPackage if not specified,
           # but we'll be explicit. Some tests might require network.
           doCheck = false;
 
@@ -49,7 +56,12 @@
             description = cargoToml.package.description;
             homepage = cargoToml.package.homepage;
             license = licenses.asl20;
-            maintainers = [{ name = "Justin Poehnelt"; email = "justin.poehnelt@gmail.com"; }];
+            maintainers = [
+              {
+                name = "Justin Poehnelt";
+                email = "justin.poehnelt@gmail.com";
+              }
+            ];
             mainProgram = "gws";
           };
         };
